@@ -42,37 +42,99 @@
   var ALL = null, S = null, pushing = false;
   function load() { try { var x = JSON.parse(localStorage.getItem(KEY)); if (x && x.v === 1 && x.who) return x; } catch (e) {} return {v: 1, who: {}}; }
   function fresh() { var c = load(); return c.who[WHO] || null; }
-  function pullStars() {
-    var f = fresh(); if (!f || !S) return;
-    S.stars = +f.stars || 0; S.starGot = +f.starGot || 0;
-    if ((+f.seq || 0) > (S.seq || 0)) S.seq = +f.seq;
-    Object.keys(f.eps || {}).forEach(function (n) { var x = f.eps[n]; if (!x || !x.g) return; var e = E(+n); Object.keys(x.g).forEach(function (k) { if (x.g[k]) e.g[k] = 1; }); });
+  /* 1/2 数学：星のかけらは「どの話のどのゲームの星か」（s:話:ゲーム）で1つずつ数える。
+     もらった星＝ゲームずみの印。コインにかえた星＝S.conv の印。のこり＝もらった星 − かえた星（0より下にならない）。
+     印はつくだけで消えないので、2つの画面が同じ星を同時にかえても、同じ目じるし（k）のログが2件になるだけで、
+     単語トラベルの受けとり側が1回しか足さない。 */
+  function starIds(r) { var a = []; Object.keys((r && r.eps) || {}).sort(function (x, y) { return x - y; }).forEach(function (n) { var g = r.eps[n] && r.eps[n].g; Object.keys(g || {}).sort().forEach(function (k) { if (g[k]) a.push("s:" + n + ":" + k); }); }); return a; }
+  function recount() {
+    if (!S) return; var ids = starIds(S);
+    if (!S.conv) { S.conv = {}; var used = Math.max(0, (+S.starGot || 0) - (+S.stars || 0)); ids.slice(0, used).forEach(function (id) { S.conv[id] = 1; }); }   // 前の形の記録：かえた数だけ、古い星から「かえた」にする
+    var left = ids.filter(function (id) { return !S.conv[id]; });
+    S.starGot = ids.length; S.stars = left.length; return left;
   }
-  function save() { if (!pushing) pullStars(); try { localStorage.setItem(KEY, JSON.stringify(ALL)); return true; } catch (e) { return false; } }
+  function pullStars() { pullMarks(); recount(); }
+  /* 1/2 数学：ほかの画面（タブ・窓）でついた「正解ずみ・読み終わり・ゲームずみ」の印を、保存やポイントの前に取りこむ。
+     印は「つく」だけで、消えない（1回ついたら、どの画面でも ずみ）。同じ問題・同じ話で、ポイントが2回出ないようにするため。 */
+  function pullMarks() {
+    if (!S) return; var f = fresh(); if (!f) { scanMarks(); return; }
+    if ((+f.seq || 0) > (S.seq || 0)) S.seq = +f.seq;
+    Object.keys(f.eps || {}).forEach(function (n) {
+      var x = f.eps[n]; if (!x) return; var e = E(+n);
+      Object.keys(x.q || {}).forEach(function (k) { if (x.q[k]) e.q[k] = 1; });
+      Object.keys(x.g || {}).forEach(function (k) { if (x.g[k]) e.g[k] = 1; });
+      if (x.read && !e.read) { e.read = 1; e.at = x.at || e.at; }
+    });
+    if (f.conv) { if (!S.conv) recount(); Object.keys(f.conv).forEach(function (id) { if (f.conv[id]) S.conv[id] = 1; }); }
+    scanMarks();
+  }
+  /* 単語トラベルの今の番号が、この画面を開いたときの番号（WHO）と同じか。記録を消した・番号を変えたあとの古い画面では false。 */
+  var GEN0 = null; try { GEN0 = localStorage.getItem("tt_sugaku_gen"); } catch (e) {}
+  function live() {
+    try { if (localStorage.getItem("tt_sugaku_gen") !== GEN0) return false;   // 単語トラベルの記録が消された・登録し直された（同じ番号でも）あとの古い画面
+      var t = tango(); if (!t) return false; var g = gradeOf(t.entryYear); return (t.entryYear + "-" + ((t.nums && t.nums[g]) || "")) === WHO; } catch (e) { return false; }
+  }
+  function stale() {
+    app.innerHTML = '<div class="logo">' + C.icon + ' ' + esc(C.title) + '</div><div class="card center"><div class="h1">開き直してください</div>' +
+      '<p>単語トラベルの番号が変わったか、記録が消されています。<br>この画面では、記録もポイントもつきません。</p>' +
+      '<a class="btn" style="text-align:center;text-decoration:none" href="' + TANGO_URL + '">単語トラベルを開く</a></div>';
+  }
+  function save() {
+    if (!live()) return false;
+    pullMarks(); recount();
+    try { var c = load(); c.who[WHO] = S; ALL = c; localStorage.setItem(KEY, JSON.stringify(ALL)); return true; } catch (e) { return false; }
+  }
   function saveStars() { pushing = true; var ok = save(); pushing = false; return ok; }
-  function me() { ALL = load(); if (!ALL.who[WHO]) ALL.who[WHO] = {cur: 1, eps: {}, stars: 0, starGot: 0, seq: 0}; S = ALL.who[WHO]; return S; }
+  function me() { ALL = load(); if (!ALL.who[WHO]) ALL.who[WHO] = {cur: 1, eps: {}, stars: 0, starGot: 0, seq: 0}; S = ALL.who[WHO]; pullMarks(); recount(); return S; }
   function E(n) { S.eps[n] = S.eps[n] || {sc: 0, q: {}, g: {}, read: 0}; if (!S.eps[n].g) S.eps[n].g = {}; return S.eps[n]; }
   function readCount() { var c = 0; Object.keys(S.eps).forEach(function (k) { if (S.eps[k].read) c++; }); return c; }
 
   /* ---------- 単語トラベルへポイント（ログに足すだけ。理科と同じ） ---------- */
-  function sendPts(b) {
-    var amounts = Array.isArray(b) ? b : [b];
-    var log; try { log = JSON.parse(localStorage.getItem(LOG)); } catch (e) { log = null; }
-    if (!Array.isArray(log)) log = [];
-    var maxq = S.seq || 0; log.forEach(function (e) { if (e && e.w === WHO && +e.q > maxq) maxq = +e.q; });
-    var qs = [], t0 = Date.now();
-    amounts.forEach(function (a) { var q = maxq + qs.length + 1; qs.push(q); log.push({w: WHO, q: q, b: a, t: t0}); });
-    var done = 0; try { var t = tango(); if (t && t[C.id] && t[C.id].w === WHO) done = +t[C.id].done || 0; } catch (e) {}
-    if (log.length > 400) log = log.filter(function (e) { return !(e && e.w === WHO && +e.q <= done); });
-    try { localStorage.setItem(LOG, JSON.stringify(log)); } catch (e) { return null; }
-    S.seq = qs[qs.length - 1]; save(); return qs;
+/* 1/2 数学：ポイントは「1件＝1つのキー」で書く（tt_sugaku_e:入学年-番号:目じるし）。
+     1本のログを「読んで→足して→書く」形だと、2つの画面が別々の問題を同時に送ったとき、あとから書いたほうが先の1件を消してしまう。
+     1件ずつ別のキーに書けば、読み直しがいらないので、消し合わない。同じ目じるし（k）は同じキーなので、2回書いても1件のまま。
+     受けとるのは単語トラベル（同じ k は1回だけ足して、足したらキーを消す）。 */
+  var EK = "tt_" + C.id + "_e:", MK = "tt_" + C.id + "_m:";
+  /* 世代（gen）：単語トラベルで記録を消す・登録し直すたびに変わる目じるし。ポイントのキーと印のキーには、書いたときの世代を入れる
+     （tt_sugaku_e:入学年-番号:世代:目じるし）。受けとる側も、印をもどす側も、今の世代のキーしか読まない。
+     だから、古い画面が「記録を消す」と入れちがいに書いたキーは、新しい登録では読まれない。 */
+  function genNow() { try { return localStorage.getItem("tt_sugaku_gen") || "0"; } catch (e) { return "0"; } }
+  var G0 = GEN0 || "0";
+  function sendPts(b, key) {
+    if (!live()) return null;
+    var amounts = Array.isArray(b) ? b : [b], keys = Array.isArray(key) ? key : [key], done = [], t0 = Date.now();
+    for (var i = 0; i < amounts.length; i++) {
+      var k1 = keys[i]; if (!k1) return null;
+      try {
+        var full = EK + WHO + ":" + G0 + ":" + k1;
+        if (localStorage.getItem(full) != null) continue;   // ほかの画面が、もう同じ分を書いている。さわらない
+        localStorage.setItem(full, JSON.stringify({w: WHO, b: amounts[i], t: t0, k: k1, g: G0})); done.push(k1);
+        if (!live()) { try { localStorage.removeItem(full); } catch (x) {} done.pop(); return null; }   // 書いている間に記録が消された・登録し直された：自分が今書いた古い世代のキーだけ消して、やめる
+      } catch (e) { return done.length ? done : null; }   // 書けた分は、そのまま生かす（消さない）
+    }
+    return done;
   }
-  function unsend(qs) {
-    try { var log = JSON.parse(localStorage.getItem(LOG)); if (!Array.isArray(log)) return;
-      log = log.filter(function (e) { return !(e && e.w === WHO && qs.indexOf(+e.q) >= 0); });
-      localStorage.setItem(LOG, JSON.stringify(log)); } catch (e) {}
+  // 一度書いたポイントのキーは、この画面からは消さない（同じキーを、ほかの画面が書いていることがあるため）。消すのは、単語トラベルで記録を消したときだけ。
+  /* 印（正解ずみ q:話:問／読み終わり r:話／ゲームずみ g:話:ゲーム）も、1つずつ別のキーに書く。
+     記録の本体（1つの大きなデータ）を2つの画面が書き合って、片方の印が消えても、この印からもどせる。 */
+  function setMark(m) { try { if (localStorage.getItem(MK + WHO + ":" + G0 + ":" + m) == null) localStorage.setItem(MK + WHO + ":" + G0 + ":" + m, "1"); return true; } catch (e) { return false; } }   // 印は、つけたら消さない
+  function applyMark(m) {
+    var a = String(m).split(":"), n = +a[1]; if (!(n >= 1) || !meta(n)) return; var e = E(n);
+    if (a[0] === "q" && a[2]) e.q[a[2]] = 1;
+    else if (a[0] === "r") { if (!e.read) e.read = 1; }
+    else if (a[0] === "g" && a[2]) e.g[a[2]] = 1;
+    else if (a[0] === "s" && a[2]) { e.g[a[2]] = 1; if (!S.conv) recount(); S.conv["s:" + n + ":" + a[2]] = 1; }   // コインにかえた星（もらった星でもある）
   }
-  window.addEventListener("storage", function (ev) { if (ev.key === KEY || ev.key === null) { try { pullStars(); } catch (x) {} } });
+  function scanMarks() {
+    if (!S) return;
+    try {
+      if (genNow() !== G0) return;   // 世代が変わった（この画面は古い）：何も取りこまない
+      var pm = MK + WHO + ":" + G0 + ":", pe = EK + WHO + ":" + G0 + ":";
+      for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (!k) continue; if (k.indexOf(pm) === 0) applyMark(k.slice(pm.length)); else if (k.indexOf(pe) === 0) applyMark(k.slice(pe.length)); }
+      var t = tango(), r = t && t[C.id]; if (r && r.w === WHO && r.ks) Object.keys(r.ks).forEach(applyMark);   // 単語トラベルが受けとりずみの分
+    } catch (e) {}
+  }
+  window.addEventListener("storage", function (ev) { if (ev.key === KEY || ev.key === null || (ev.key && (ev.key.indexOf(MK) === 0 || ev.key.indexOf(EK) === 0))) { try { pullMarks(); pullStars(); } catch (x) {} } });
 
   /* ---------- 画面の部品 ---------- */
   function setSky() { var c = C.col; sky.style.background = "linear-gradient(180deg," + c[0] + " 0%," + c[1] + " 45%," + c[2] + " 100%)"; }
@@ -133,6 +195,7 @@
 
   /* ---------- ホーム ---------- */
   function home() {
+    try { pullStars(); } catch (e) {}   // ほかの画面の分（印・かえた星）を取りこんでから出す
     setSky();
     var n = S.cur || 1, m = meta(n) || L[0];
     app.innerHTML = bar(C.icon + " " + esc(C.title)) +
@@ -148,6 +211,7 @@
     if ($("travels")) $("travels").onclick = travels;
   }
   function list() {
+    try { pullStars(); } catch (e) {}   // ほかの画面の分（印・かえた星）を取りこんでから出す
     var h = bar("📚 話をえらぶ", true), part = "";
     L.forEach(function (m) {
       if (m.part !== part) { part = m.part; h += '<div class="unit">' + esc(part) + '</div>'; }
@@ -226,7 +290,10 @@
           var k = +b.getAttribute("data-k");
           if (k === q.a) {
             b.classList.add("ok"); app.querySelectorAll(".choice").forEach(function (x) { x.disabled = true; });
-            var got = 0; if (!e.q[qi]) { e.q[qi] = 1; save(); if (sendPts(Q_PT)) got = Q_PT; }
+            if (!live()) return stale();
+            var got = 0; pullMarks();
+            if (!e.q[qi]) { var qs = sendPts(Q_PT, "q:" + n + ":" + qi); if (qs) { e.q[qi] = 1; setMark("q:" + n + ":" + qi); save(); if (qs.length) got = Q_PT; } }
+            if (!live()) return stale();   // 書いている間に、記録が消された・登録し直された   // ポイントのキーが書けたら、それが「正解ずみ」のしるし。本体の保存に失敗しても、キーは消さない（ほかの画面が書いた同じキーを消さないため）。本体は、次にキーから直る
             $("fb").innerHTML = '<div class="fb" style="color:#2f9e62">⭕ せいかい！' + (got ? '<span class="pt">+' + got + ' ポイント</span>' : '') + '</div>' + lines(q.after) + bubble(q.teacher) +
               '<button class="btn" id="nx">つぎへ →</button>';
             $("nx").onclick = function () { next(n, ep, i); };
@@ -258,10 +325,12 @@
     $("skip").onclick = done;
   }
   function award(n, g, done) {
-    var e = E(n); pullStars();
+    if (!live()) return stale();
+    var e = E(n); pullMarks(); pullStars();
     if (e.g[g.id]) return cleared(false, done);
-    e.g[g.id] = 1; S.stars += 1; S.starGot += 1;
-    if (!saveStars()) { e.g[g.id] = 0; S.stars -= 1; S.starGot -= 1; alert("保存できませんでした。"); return done(); }
+    e.g[g.id] = 1; recount();
+    if (!setMark("g:" + n + ":" + g.id)) { e.g[g.id] = 0; recount(); alert("保存できませんでした。"); return done(); }   // 印のキーが書けなかったときだけ、やめる（何も書いていない）
+    saveStars();   // 本体の保存に失敗しても、印のキーは消さない。本体は、次に印から直る
     starFall(1, done);
   }
   function cleared(star, done) {
@@ -360,8 +429,11 @@
 
   /* ---------- 読み終わり → ほんとうのこと → おさらい ---------- */
   function finish(n, ep) {
+    if (!live()) return stale();
+    pullMarks();
     var e = E(n), first = !e.read, got = 0;
-    if (first) { e.read = 1; e.at = Date.now(); save(); if (sendPts(READ_PT)) got = READ_PT; }
+    if (first) { var qs = sendPts(READ_PT, "r:" + n); if (qs) { e.read = 1; e.at = Date.now(); setMark("r:" + n); save(); if (qs.length) got = READ_PT; } }
+    if (!live()) return stale();
     facts(n, ep, first ? got : -1);
   }
   function facts(n, ep, readGot) {
@@ -391,11 +463,13 @@
     $("keep").onclick = function () { o.remove(); done(); };
   }
   function convert(k) {
-    pullStars(); k = Math.min(k, S.stars); if (k <= 0) { alert("星のかけらはもう残っていません。"); return 0; }
+    if (!live()) { stale(); return 0; }
+    pullMarks(); var ids = recount().slice(0, Math.max(0, k)); k = ids.length; if (k <= 0) { alert("星のかけらはもう残っていません。"); return 0; }
     var a = []; for (var i = 0; i < k; i++) a.push(STAR_PT);
-    var qs = sendPts(a); if (!qs) { alert("コインにかえられませんでした。もう一度ためしてね。"); return 0; }
-    S.stars -= k; if (!saveStars()) { S.stars += k; unsend(qs); alert("コインにかえられませんでした。もう一度ためしてね。"); return 0; }
-    return k;
+    var qs = sendPts(a, ids); if (!qs) { alert("コインにかえられませんでした。もう一度ためしてね。"); return 0; }
+    pullMarks(); recount();   // 書けた500のキーから「かえた」印がつく
+    saveStars();   // 500のキーが書けたら、それが「かえた」しるし。本体の保存に失敗しても、キーは消さない
+    return qs.length;
   }
   function afterRead(n) {
     var nx = null; for (var i = 0; i < L.length; i++) if (L[i].n === n && L[i + 1]) nx = L[i + 1].n;
@@ -408,6 +482,7 @@
     $("hm").onclick = home;
   }
   function wallet() {
+    try { pullStars(); } catch (e) {}   // ほかの画面の分（印・かえた星）を取りこんでから出す
     app.innerHTML = bar("★ 星のかけら", true) + '<div class="card"><div class="h1">★ ' + S.stars + ' こ（' + (S.stars * STAR_PT) + 'ポイント分）</div>' +
       '<p class="hint">星のかけら1つ＝500ポイント分。好きなときに、単語トラベルのコインにかえられます。これまでにもらった数：' + S.starGot + '</p>' +
       (S.stars ? '<button class="btn gold" id="one">1つだけコインにかえる（+500）</button>' + (S.stars > 1 ? '<button class="btn gray" id="all">全部コインにかえる（+' + (S.stars * STAR_PT) + '）</button>' : '') :

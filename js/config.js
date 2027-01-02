@@ -12,15 +12,19 @@ window.TCONF = {
   "#2f3f8f"
  ],
  "factTitle": "📐 ほんとうのこと",
- "notice": "いま作っています。もうすぐ始まります。",
- "studentsOpen": false,
- "studentEps": [],
+ "notice": "第3話まで読めます。つづきは、いま作っています。",
+ "studentsOpen": true,
+ "studentEps": [
+  1,
+  2,
+  3
+ ],
  "openTravels": [
   "rekishi",
   "chiri",
   "koumin"
  ],
- "ver": "m1",
+ "ver": "m15",
  "repo": "sugaku-travel"
 };
 window.TEP = {};
